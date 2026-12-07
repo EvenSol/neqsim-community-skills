@@ -10,3 +10,9 @@ htmlcov/
 .coverage
 # scratch folders tests write and remove inside a skill (see tests/conftest.py)
 **/tests/_out/
+
+# Local credential caches (MSAL / Azure CLI token caches and similar). Never commit these.
+token_cache.bin
+*token_cache*
+.msal_token_cache*
+msal_token_cache*
