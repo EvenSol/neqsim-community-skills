@@ -1,9 +1,9 @@
 ---
 name: neqsim-cfd-coupling
 calculation_basis: "hybrid"
-version: "1.1.0"
-description: "Link NeqSim and engineering documents to single- or multiphase CFD: traceable design basis, NeqSim boundary conditions, runnable OpenFOAM RANS/VOF cases, mesh/wall/turbulence gates, enhancement factors for 1-D models, and fail-closed gas dispersion and vapour-cloud explosion cases (PDRFoam) with verification and GCI. USE WHEN: local velocity/shear peaks, maldistribution, stratified/slug flow, CFD/FEM report qualification, gas cloud or explosion in a module, aeroacoustic readiness."
-last_verified: "2026-08-07"
+version: "1.2.0"
+description: "Link NeqSim and engineering documents to CFD: traceable design basis, NeqSim boundary conditions, OpenFOAM RANS/VOF cases, conjugate cooling of water in an open vessel with evaporation, mesh and quality gates, enhancement factors for 1-D models, and fail-closed PDRFoam dispersion/explosion cases. USE WHEN: local velocity/shear peaks, maldistribution, stratified/slug flow, water cooling in a glass or open pot, CFD report qualification, gas cloud or explosion, aeroacoustic readiness."
+last_verified: "2026-12-11"
 requires:
   python_packages: []
   java_packages: []
@@ -28,6 +28,11 @@ Every layer works on its own. NeqSim and OpenFOAM are both optional: without
 NeqSim the fluid state is stated directly, and without OpenFOAM the case is still
 written and can be transferred and run elsewhere.
 
+One buoyant case sits beside the flow cases: water standing in an open vessel,
+cooling or warming towards the room. There NeqSim supplies the water and air
+properties, the skill builds the air-side heat loss including evaporation, and a
+conjugate natural-convection case resolves the liquid and the vessel wall.
+
 ## When to Use
 
 - A screening model needs a local enhancement factor and a generic multiplier is
@@ -43,6 +48,9 @@ written and can be transferred and run elsewhere.
   values and near-wall mesh sizing.
 - A tonal noise or vibration observation needs a fail-closed readiness decision
   before transient compressible CFD, acoustics, or structural coupling is scoped.
+- Water in an open glass, mug, beaker or pot is cooling or warming in a room and
+  the question is how long it takes, how cold the surface gets, how fast it
+  evaporates or where the heat goes.
 
 ## When *Not* to Use
 
@@ -52,13 +60,16 @@ written and can be transferred and run elsewhere.
 - For droplet break-up statistics, separation efficiency or a dense dispersed
   phase. The multiphase screening will say `lagrangian` or `euler_euler`; those
   cases are recommended with a reason but not generated here.
-- For a temperature field. The generated cases solve momentum only, with the
-  fluid properties frozen at the inlet flash. A stagnant or dead-leg region, a
-  buoyancy-driven or thermally stratified region, or any wall-temperature
-  question needs a buoyant conjugate solver (`buoyantSimpleFoam`,
-  `buoyantPimpleFoam`, `chtMultiRegionFoam`) that this skill does not write.
-  Use `fem-coupling` for the wall and near-wall temperature, and hand-build the
-  buoyant case if the fluid-side field itself is the deliverable.
+- For a temperature field in a pipe, duct or piece of process equipment. The
+  flow cases solve momentum only, with the fluid properties frozen at the inlet
+  flash. A stagnant or dead-leg region, a thermally stratified line, or any
+  wall-temperature question in equipment needs a buoyant conjugate case that
+  this skill does not write. Use `fem-coupling` for the wall and near-wall
+  temperature, and hand-build the buoyant case if the fluid-side field itself is
+  the deliverable. The one buoyant conjugate case that *is* generated is water
+  in an open, upright, axisymmetric vessel (`VesselCoolingCase`); do not stretch
+  it to closed vessels, forced draughts, boiling, other liquids, or liquid
+  Rayleigh numbers above about 10⁹.
 - To diagnose a tonal aeroacoustic source with the generated steady RANS or
   incompressible VOF cases. Call `assess_aeroacoustic_readiness` first. A ready
   case still requires a separately configured transient compressible LES/DES,
@@ -79,6 +90,9 @@ written and can be transferred and run elsewhere.
 | `assess_quality` | `turbulence_model`, `wall_treatment`, `y_plus`, `mesh_levels`, `gci_percent` | Applies to a generated case or an existing report |
 | `assess_aeroacoustic_readiness` | Verified topology, internal geometry, synchronized spectra, event operating state, acoustic boundaries, and optional structural/moving-part data | Fails closed before tonal-source CFD or FSI is attempted |
 | `evaluate_local_enhancement` | bulk and local peak velocity, and wall shear when available | Bulk values come from the one-dimensional model |
+| `VesselGeometry` | inner wall profile as (height, radius) pairs, `liquid_depth_m`, `wall_thickness_m`, `base_thickness_m` | `cylinder(...)` and `tumbler(...)` build the common shapes; all lengths in metres |
+| `Ambient` | `temperature_c`, `relative_humidity` (fraction, no default), `pressure_pa` | The room; humidity must be measured or recorded as an assumption |
+| `VesselCoolingCase` | geometry, ambient, `liquid_temperature_c`, optional `wall_temperature_c`, `wall_material`, `properties`, `support_coefficient_w_per_m2_k`, `end_time_s`, `mesh`, `flux_boundary` | `properties` defaults to `NeqSimWaterAir`; `flux_boundary` is `coded` (exact table) or `linearised` (no compiler needed) |
 
 ## Outputs
 
@@ -95,6 +109,10 @@ written and can be transferred and run elsewhere.
 | `CfdQualityResult` | `usable`, `usable_with_caution` or `not_usable` with explicit findings |
 | `AeroacousticReadinessResult` | `not_ready`, `ready_for_transient_cfd`, or `ready_for_coupled_study`, with missing inputs and the required solver sequence |
 | `CfdEnhancementResult` | Velocity, shear and mass-transfer enhancement factors with their source |
+| `VesselCoolingCase.flux_tables` | Heat flux against surface temperature per kelvin for the free surface, outer wall, dry inner wall and base, split into convection, radiation and evaporation |
+| `VesselCoolingCase.lumped_estimate` | Well-mixed cooling curve from the same flux tables: the fastest cooling the air side allows, available without OpenFOAM |
+| `VesselCoolingCase.write` | A two-region `chtMultiRegionFoam` tree (`liquid`, `wall`), plus `vessel_cooling_basis.json` with every input, property fit, flux table, assumption and warning |
+| `VesselCoolingResults` | Mean, minimum and maximum liquid temperature, surface and wall temperature and peak speed over time; heat rate and heat lost per surface for the whole vessel; evaporated mass; `time_to_liquid_temperature` |
 
 ## Engineering Method
 
@@ -189,6 +207,52 @@ recorded decision rather than an accident. The VOF case is transient by necessit
 fraction, and uses a compressive `vanLeer` scheme on `alpha` so the interface stays
 sharp. `p_rgh` carries the hydrostatic head separately, which is what makes gravity
 driven separation behave.
+
+**Open-vessel cooling.** `VesselCoolingCase` treats water standing in an open,
+upright, axisymmetric vessel. The liquid and the wall are meshed as a 5° wedge and
+solved as conjugate heat transfer with `chtMultiRegionFoam`: laminar flow, with
+density, viscosity, conductivity and heat capacity as polynomials in temperature
+fitted to NeqSim IAPWS-IF97 values every kelvin (the fit error is reported and
+is of order 10⁻⁵). The liquid Rayleigh number on the depth is checked against
+10⁹, above which the laminar assumption fails.
+
+The air is not meshed. Each surface that meets air loses a heat flux that depends
+on its own local temperature, tabulated per kelvin:
+
+| Surface | Convection | Also |
+|---|---|---|
+| Free liquid surface | Horizontal plate facing up, $\mathrm{Nu} = 0.54\,\mathrm{Ra}^{1/4}$ below $10^7$ and $0.15\,\mathrm{Ra}^{1/3}$ above; $0.27\,\mathrm{Ra}^{1/4}$ when the surface is the colder side; length = area/perimeter | Radiation, evaporation |
+| Outside of the wall | Vertical plate, Churchill and Chu | Grey radiation to the room |
+| Inner wall above the liquid | Vertical plate, Churchill and Chu | none |
+| Underside | Constant coefficient to a support at room temperature | none |
+
+The free-surface Rayleigh number uses the moist-air density difference, so the
+light water vapour adds to the thermal buoyancy. Evaporation follows from the
+heat and mass transfer analogy, with a film-theory factor for the vapour's own
+outward flow:
+
+$$h_m = \frac{h}{\rho\,c_p\,\mathrm{Le}^{2/3}}, \qquad
+\dot m'' = h_m\,(\rho_{v,s} - \rho_{v,\infty})\,\frac{p}{p_{a,\mathrm{lm}}}, \qquad
+q_\mathrm{evap} = \dot m''\,h_{fg}$$
+
+with the saturation pressure and latent heat from NeqSim's IAPWS-IF97 routines
+and the air film properties from a NeqSim SRK flash. At 40 °C in a 20 °C room at
+40 % humidity evaporation is about three quarters of the free-surface loss, and
+it keeps removing heat at room temperature, so the liquid ends *below* the room.
+
+Each table is applied as a mixed boundary condition linearised about the current
+face temperature, $T_\mathrm{ref} = T_s - q/q'$ with weight
+$q'/(q' + \kappa\,\delta)$, which is what keeps the steep evaporation term
+stable. The free surface is flat and shear-free. The liquid is a closed domain,
+so one cell carries the pressure level; it is placed in the middle of the liquid
+and the hydrostatic reference height (`constant/liquid/hRef`) is set to the same
+height. Pinning the level at the surface instead, with the default reference
+height, drove a spurious jet several times faster than the real flow.
+
+`lumped_estimate()` integrates $C\,dT/dt = -\sum_i q_i(T)\,A_i$ with the liquid
+and the wall at one temperature. With no internal resistance the surfaces are as
+hot as they can be, so this is the fastest cooling the air-side model allows and
+a bound the CFD result must respect.
 
 ## Python Usage Pattern
 
@@ -295,6 +359,50 @@ if conditions.recommended_model == "vof":
     results = read_case_results("cases/two-phase-line")
     # results.outlet_dispersed_fraction vs state.dispersed_volume_fraction
 ```
+
+### Open-vessel cooling
+
+```python
+from cfd_coupling import (
+    SODA_LIME_GLASS, Ambient, NeqSimWaterAir, VesselCoolingCase, VesselGeometry,
+    VesselMesh, read_vessel_cooling_results,
+)
+
+glass = VesselGeometry.tumbler(                 # or VesselGeometry.cylinder(...)
+    bottom_radius_m=0.024, widest_radius_m=0.038, widest_height_m=0.035,
+    rim_radius_m=0.033, height_m=0.070, liquid_depth_m=0.018,
+    wall_thickness_m=0.0025, base_thickness_m=0.009,
+)
+room = Ambient(temperature_c=20.0, relative_humidity=0.40)   # humidity: record it
+
+case = VesselCoolingCase(
+    geometry=glass, ambient=room,
+    liquid_temperature_c=40.0, wall_temperature_c=40.0,
+    wall_material=SODA_LIME_GLASS,
+    properties=NeqSimWaterAir(room.pressure_pa),   # IAPWS-IF97 water, SRK air
+    end_time_s=3600.0,
+    mesh=VesselMesh.for_geometry(glass, radial_cells=45),   # 64 is the reference
+)
+for warning in case.validity_warnings():
+    print("WARNING:", warning)
+
+bound = case.lumped_estimate()                  # no OpenFOAM needed
+print(bound.time_to_temperature(30.0) / 60, "min at the earliest")
+
+case.write("cases/glass")
+outcome = case.run("cases/glass")               # as a normal user, not root
+if outcome.status == "completed":
+    results = read_vessel_cooling_results("cases/glass")
+    print(results.time_to_liquid_temperature(30.0) / 60, "min to 30 C")
+    print(results.at(results.end_time_s), results.heat_lost_j)
+    print(results.evaporated_mass_kg * 1e3, "g evaporated")
+else:
+    print(outcome.message)                      # says what is missing
+```
+
+`properties=ReferenceWaterAir()` runs the same workflow on published correlations
+where NeqSim is not installed. It is never selected silently, and a result
+obtained with it must not be reported as a NeqSim result.
 
 ## Near-wall resolution: let the library solve it, and verify what you got
 
@@ -443,6 +551,13 @@ Two practical consequences:
   repeating the whole matrix, and so the summary JSON can be written to a scratch path
   rather than overwriting a good result.
 
+The open-vessel case adds two requirements when `flux_boundary="coded"`, because
+the flux tables are compiled into a boundary condition at start-up. The image
+must carry the OpenFOAM development tools (`opencfd/openfoam-default`, not the
+`-run` image), and the solver must not run as root: start the container with
+`--user "$(id -u):$(id -g)"` and a writable `HOME`, or `docker exec -u` into it.
+`flux_boundary="linearised"` needs neither, at screening accuracy.
+
 ## Validation Checklist
 
 - [ ] `basis.ready_for_meshing` is true
@@ -478,6 +593,22 @@ Multiphase, additionally:
 - [ ] The case ran long enough for the interface to develop; a VOF result read at
       an arbitrary early time is a transient, not an answer.
 
+Open-vessel cooling, additionally:
+
+- [ ] Vessel dimensions, liquid depth, wall material, room humidity and the
+      support coefficient are measured, or each is recorded as an assumption.
+- [ ] Properties came from `NeqSimWaterAir`, or the substitution is recorded.
+- [ ] `validity_warnings()` was printed and is empty, or each warning is accepted.
+- [ ] `checkMesh` passed for both regions (`log.checkMesh_region_liquid`,
+      `log.checkMesh_region_wall`).
+- [ ] Energy closes: heat lost through the four outer surfaces equals the drop in
+      stored heat of liquid and wall to within about 2 %.
+- [ ] The liquid cools no faster than `lumped_estimate()`.
+- [ ] Two mesh levels (`radial_cells` 45 and 64) agree on the quoted time or
+      temperature before it is quoted.
+- [ ] The peak speed is not sitting in the pressure reference cell.
+- [ ] `flux_boundary="linearised"` results are labelled screening.
+
 ## Common Mistakes
 
 | Mistake | Why it matters |
@@ -501,14 +632,25 @@ Multiphase, additionally:
 | `mesh_warnings()` collected but not printed | It already reports "no grading was applied and the y+ target will not be met". That is the one warning that invalidates every local value in the case |
 | A requested y+ quoted as the achieved y+ | Only the solved `yPlus` field is evidence. Write it and read it back |
 | Wall shear converted to a mass-transfer coefficient at a separated feature | `k_m ~ sqrt(tau_w)` holds for an attached boundary layer. At a weld root, orifice or sudden expansion the flow reattaches, and `tau_w` passes through zero where mass transfer peaks — so the shear map puts its minimum near the worst metal loss. Solve a passive scalar instead |
+| Cooling of an open liquid estimated from convection and radiation only | Evaporation is about three quarters of the free-surface loss at 40 °C in a 40 % humidity room, and the only reason the liquid ends below room temperature |
+| Room humidity left at an unstated default | It sets the evaporation rate and the final temperature; `Ambient` therefore has no default for it |
+| The vessel wall treated as a boundary rather than a thermal mass | A 150 g glass holds 0.6 times the heat capacity of 50 ml of water, and loses a third of the heat through its own outside surface |
+| Liquid-water heat capacity taken from the CPA equation of state | It comes out 10 to 14 % low between 20 and 40 °C, which moves every cooling time by the same amount. `NeqSimWaterAir` uses `SystemWaterIF97` |
+| Air thermal conductivity taken from NeqSim's default method | It is nearly flat with temperature for air (about 4 % low at 40 °C and 14 % at 90 °C). `NeqSimWaterAir` selects the Chung method, which follows handbook values within 1 % |
+| The pressure level of a closed buoyant liquid pinned at the free surface | With the default reference height the pinned cell sees a pressure error as its density changes, and drives a jet. The generated case pins mid-liquid with `hRef` at the same height; check the peak speed is not in that cell |
+| The coded flux boundary run as root, or in an image without the development tools | The solver stops before the first step. Run as a normal user in a `-default` image, or use `flux_boundary="linearised"` |
+| A transient natural-convection case given a short time limit | It takes roughly as long as the time it simulates on the reference mesh. `VesselCoolingCase.run` has no default limit for that reason; `log.chtMultiRegionFoam` shows progress |
+| Wedge integrals read as whole-vessel values | Function objects integrate over the 5° wedge. `read_vessel_cooling_results` scales them by 360/5; a hand reading must too |
 
 ## Limitations
 
 Single-phase steady RANS, two-phase volume of fluid and the PDRFoam gas
 explosion/dispersion workflow (ESI OpenFOAM) are what this skill
-generates. Lagrangian parcel clouds and Euler-Euler dispersed models are
+generates, together with one conjugate natural-convection case for water in an
+open vessel. Lagrangian parcel clouds and Euler-Euler dispersed models are
 recommended with a reason but not written. Phase change, cavitation,
-conjugate heat transfer and mass transfer across the interface are outside scope,
+conjugate heat transfer in flowing equipment and mass transfer across a resolved
+interface are outside scope,
 and the multiphase case fixes the phase properties at the inlet flash rather than
 re-flashing along the geometry. Combustion exists only as the PDRFoam Xi model:
 it has no gravity or buoyancy, no jet cooling, no aerosol tracking, and congested
@@ -522,6 +664,26 @@ CFD engineer is required before a CFD-derived factor is used in a design decisio
 The generated case targets OpenFOAM.org v11+ by default; the `legacy` flavour
 covers `simpleFoam`/`interFoam`-era releases and the ESI fork, and neither is
 tested against every intermediate version.
+
+The open-vessel case is for water only. Its free surface is flat, fixed and
+shear-free, so the level does not fall as water evaporates and surface-tension
+driven flow is absent. The liquid is laminar, valid below a Rayleigh number of
+about 10⁹ on the liquid depth. The air is represented by natural-convection
+correlations for still air on isolated plates: draughts, a lid, a neighbouring
+hot object or a deep narrow vessel whose rim shelters the surface all change the
+answer and are not modelled. The dry inner wall is assumed to see room air. The
+vessel must be axisymmetric, upright, flat-bottomed and not brim-full, with an
+inner bottom radius of at least about 0.4 of the surface radius. Dissolved gas
+and solutes (a carbonated or sugared drink) are not modelled. The case is
+generated for ESI OpenFOAM only and was run on v2512. For 51 ml of water in a
+glass tumbler cooling from 40 °C to a 20 °C room, mesh levels of 1350 and 2752
+liquid cells agreed within 0.03 K on the mean water temperature over an hour
+(a 5490-cell mesh, run for the first 14 minutes only, also stayed within
+0.03 K), and the heat leaving the boundaries matched the drop in stored energy
+within 1 %. That is a check of the numerics, not of the physics: the air-side
+model has not been validated against a measured cooling curve, so the result is
+a screening estimate of real cooling times with an uncertainty dominated by the
+air side.
 
 ## Related NeqSim Functionality
 
@@ -542,9 +704,19 @@ tested against every intermediate version.
 - `neqsim.process.equipment.pipeline.PipeBeggsAndBrills` and
   `neqsim.process.equipment.pipeline.AdiabaticTwoPhasePipe` — the one-dimensional
   hydraulic models whose bulk results the CFD enhancement factors refine.
-- This skill does not run any NeqSim calculation itself. It reads a fluid state
-  from a system NeqSim has already flashed, and hands enhancement factors back to
-  NeqSim-based screening models.
+- `neqsim.thermo.system.SystemWaterIF97` — IAPWS-IF97 liquid water, flashed by
+  `NeqSimWaterAir.liquid` for density, viscosity, thermal conductivity and heat
+  capacity.
+- `neqsim.thermo.util.steam.Iapws_if97#psat_t` and `#h_pt` — the saturation
+  pressure and the latent heat used for evaporation.
+- `neqsim.thermo.system.SystemSrkEos` with
+  `PhysicalProperties#setConductivityModel("Chung")` — dry air film properties.
+  Candidate NeqSim gap: the default gas thermal-conductivity method is nearly
+  flat with temperature for air.
+- The flow layers do not run any NeqSim calculation themselves: they read a
+  fluid state from a system NeqSim has already flashed, and hand enhancement
+  factors back to NeqSim-based screening models. `NeqSimWaterAir` is the
+  exception; it runs the water and air flashes listed above.
 
 ## Related Skills
 - `neqsim-fem-coupling` - the solid-side companion. This skill resolves the fluid
@@ -582,4 +754,21 @@ tested against every intermediate version.
   dynamics of free boundaries. *Journal of Computational Physics*, 39(1), 201–225.
 - Hinze, J. O. (1955). Fundamentals of the hydrodynamic mechanism of splitting in
   dispersion processes. *AIChE Journal*, 1(3), 289–295.
-
+- Churchill, S. W., & Chu, H. H. S. (1975). Correlating equations for laminar and
+  turbulent free convection from a vertical plate. *International Journal of Heat
+  and Mass Transfer*, 18(11), 1323–1329.
+- Lloyd, J. R., & Moran, W. R. (1974). Natural convection adjacent to horizontal
+  surface of various planforms. *Journal of Heat Transfer*, 96(4), 443–447.
+- Bergman, T. L., Lavine, A. S., Incropera, F. P., & DeWitt, D. P. (2011).
+  *Fundamentals of Heat and Mass Transfer* (7th ed.). Wiley — heat and mass
+  transfer analogy, film-theory correction, plate correlations.
+- Marrero, T. R., & Mason, E. A. (1972). Gaseous diffusion coefficients. *Journal
+  of Physical and Chemical Reference Data*, 1(1), 3–118.
+- Wagner, W., et al. (2000). The IAPWS Industrial Formulation 1997 for the
+  thermodynamic properties of water and steam. *Journal of Engineering for Gas
+  Turbines and Power*, 122(1), 150–184.
+- Kell, G. S. (1975). Density, thermal expansivity, and compressibility of liquid
+  water from 0 to 150 °C. *Journal of Chemical and Engineering Data*, 20(1),
+  97–105.
+- Buck, A. L. (1981). New equations for computing vapor pressure and enhancement
+  factor. *Journal of Applied Meteorology*, 20(12), 1527–1532.

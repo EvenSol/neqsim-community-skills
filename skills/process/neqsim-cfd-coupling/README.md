@@ -2,7 +2,7 @@
 
 Link a NeqSim process simulation and engineering documents to a CFD study.
 
-The skill has five layers, each usable on its own:
+The skill has six layers, each usable on its own:
 
 | Module | Purpose |
 |---|---|
@@ -10,6 +10,7 @@ The skill has five layers, each usable on its own:
 | `boundary` | Turn a flashed NeqSim fluid into single-phase CFD boundary conditions, turbulence inlet state, flow regime and solver class |
 | `multiphase` | Take both phases and the interfacial tension from one flash, derive the superficial and mixture quantities, and screen which multiphase model is defensible |
 | `openfoam` | Write, run and read back a complete OpenFOAM case - steady single-phase RANS or transient volume of fluid - on pipe, duct or arbitrary imported geometry |
+| `vessel_cooling` | Cool or heat water in an open vessel: NeqSim water and air properties, an air-side heat-flux model with evaporation, a conjugate natural-convection OpenFOAM case, and a well-mixed bound |
 | `model` | Gate a CFD study on quality, fail closed on under-specified tonal aeroacoustic cases, and convert local-versus-bulk results into enhancement factors |
 
 NeqSim and OpenFOAM are both optional. Without NeqSim the fluid state is supplied
@@ -36,6 +37,7 @@ pytest
 python examples/pid_to_openfoam_case.py     # P&ID + tag register -> NeqSim -> steady case
 python examples/multiphase_vof_case.py      # two-phase flash -> VOF case
 python examples/explosion_workflow.py       # readiness gate -> PDRFoam module explosion/dispersion case -> verification, GCI
+python examples/vessel_cooling_case.py      # glass of warm water in a room -> NeqSim properties -> conjugate cooling case
 ```
 
 The first takes a line from a P&ID and a tag register, flashes the fluid in
@@ -46,6 +48,14 @@ the solved wall shear into a mass-transfer enhancement factor.
 The second flashes a wellstream into gas and liquid, reads the interfacial tension
 straight out of NeqSim, screens whether volume of fluid is the right model, and
 writes the transient two-phase case when it is.
+
+The fourth is the buoyant case. A glass holds 51 ml of water at 40 °C in a 20 °C
+room. NeqSim supplies IAPWS-IF97 water and SRK air properties; the skill builds
+the heat loss from each surface, including evaporation, and prints the
+well-mixed bound without any CFD. It then writes a two-region
+`chtMultiRegionFoam` case and, where OpenFOAM is available, solves it and reads
+back cooling times, the heat lost through each surface and the evaporated mass.
+Set `VESSEL_COOLING_END_TIME_S` to shorten the run.
 
 ## Reference notebooks
 

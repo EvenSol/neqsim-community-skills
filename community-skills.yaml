@@ -1192,12 +1192,12 @@ skills:
     tags: [field-development, artificial-lift, gas-lift, esp, ipr, screening, education]
     min_neqsim_version: "3.7.0"
   - name: neqsim-cfd-coupling
-    version: "1.1.0"
-    description: "Link NeqSim and engineering documents to single- or multiphase CFD: traceable design basis, NeqSim boundary conditions, runnable OpenFOAM RANS/VOF cases, mesh/wall/turbulence gates, enhancement factors for 1-D models, and fail-closed gas dispersion and vapour-cloud explosion cases (PDRFoam) with verification and GCI. USE WHEN: local velocity/shear peaks, maldistribution, stratified/slug flow, CFD/FEM report qualification, gas cloud or explosion in a module, aeroacoustic readiness."
+    version: "1.2.0"
+    description: "Link NeqSim and engineering documents to CFD: traceable design basis, NeqSim boundary conditions, OpenFOAM RANS/VOF cases, conjugate cooling of water in an open vessel with evaporation, mesh and quality gates, enhancement factors for 1-D models, and fail-closed PDRFoam dispersion/explosion cases. USE WHEN: local velocity/shear peaks, maldistribution, stratified/slug flow, water cooling in a glass or open pot, CFD report qualification, gas cloud or explosion, aeroacoustic readiness."
     author: "neqsim-community"
     repo: "equinor/neqsim-community-skills"
     path: "skills/process/neqsim-cfd-coupling/SKILL.md"
-    tags: [process, cfd, openfoam, multiphase, vof, aeroacoustics, tonal-noise, fsi-readiness, design-basis, tag_register, p-and-id, mass-transfer, wall-shear, mesh-quality, y-plus, coupling]
+    tags: [process, cfd, openfoam, multiphase, vof, aeroacoustics, tonal-noise, fsi-readiness, design-basis, tag_register, p-and-id, mass-transfer, wall-shear, mesh-quality, y-plus, coupling, natural-convection, conjugate-heat-transfer, evaporation]
     min_neqsim_version: "3.7.0"
   - name: neqsim-fem-coupling
     version: "1.0.0"
