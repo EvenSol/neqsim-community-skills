@@ -28,13 +28,21 @@ class AssetValueResult:
     assumptions: tuple[str, ...]
     irr_warning: str | None = None
     payback_note: str | None = None
+    capex_depreciation_years: int | None = None
+    annual_depreciation_musd: tuple[float, ...] = ()
+    annual_tax_musd: tuple[float, ...] = ()
+    undepreciated_capex_musd: float = 0.0
+    unused_deduction_musd: float = 0.0
+    fiscal_warning: str | None = None
+    immediate_relief_pv_ceiling_musd: float | None = None
 
 
 class AssetValueModel:
     """Educational discounted-cash-flow (DCF) asset-value screening placeholder.
 
     Builds a year-by-year net cash flow from revenue, OPEX, and a CAPEX schedule,
-    applies a simple flat tax on positive operating profit, discounts to a net
+    applies a simple flat tax on positive operating profit (optionally after a
+    straight-line deduction), discounts to a net
     present value (NPV), and estimates IRR and payback. It is a transparent
     placeholder only: real asset economics must come from the validated NeqSim
     field-development DCF utilities (``neqsim.process.util.fielddevelopment``) and
@@ -53,6 +61,7 @@ class AssetValueModel:
         capex_schedule_musd: Sequence[float] | float,
         discount_rate_fraction: float = 0.08,
         tax_rate_fraction: float = 0.0,
+        capex_depreciation_years: int | None = None,
     ) -> AssetValueResult:
         revenue = self._normalize_series("annual_revenue_musd", annual_revenue_musd)
         years = len(revenue)
@@ -63,13 +72,31 @@ class AssetValueModel:
         self._require_fraction("discount_rate_fraction", discount_rate_fraction)
         self._require_fraction("tax_rate_fraction", tax_rate_fraction)
 
-        net = []
-        for r, o, c in zip(revenue, opex, capex):
-            operating_profit = r - o
-            tax = (
-                tax_rate_fraction * operating_profit if operating_profit > 0.0 else 0.0
+        if capex_depreciation_years is not None and (
+            type(capex_depreciation_years) is not int or capex_depreciation_years <= 0
+        ):
+            raise ValueError(
+                "capex_depreciation_years must be a positive integer or None"
             )
+
+        # Each investment vintage starts its deduction in the following year.
+        # Taxes have a zero floor: unused deductions do not carry forward.
+        depreciation = [0.0] * years
+        if capex_depreciation_years is not None:
+            for t in range(years):
+                depreciation[t] = (
+                    sum(capex[max(0, t - capex_depreciation_years) : t])
+                    / capex_depreciation_years
+                )
+        net = []
+        taxes = []
+        unused_deduction = 0.0
+        for r, o, c, d in zip(revenue, opex, capex, depreciation):
+            operating_profit = r - o
+            tax = tax_rate_fraction * max(0.0, operating_profit - d)
+            taxes.append(tax)
             net.append(operating_profit - tax - c)
+            unused_deduction += max(0.0, d - max(0.0, operating_profit))
 
         discounted = [
             cf / ((1.0 + discount_rate_fraction) ** (t + 1)) for t, cf in enumerate(net)
@@ -91,6 +118,38 @@ class AssetValueModel:
         total_capex = sum(capex)
         total_revenue = sum(revenue)
         warning = self._value_warning(npv)
+        undepreciated = max(0.0, total_capex - sum(depreciation))
+        fiscal_warning = None
+        immediate_ceiling = None
+        if capex_depreciation_years is None:
+            tax_basis = "Tax is a flat rate applied only to positive operating profit (revenue - OPEX)."
+            if tax_rate_fraction > 0.0 and total_capex > 0.0:
+                immediate_ceiling = tax_rate_fraction * sum(
+                    c / ((1.0 + discount_rate_fraction) ** (t + 1))
+                    for t, c in enumerate(capex)
+                )
+                fiscal_warning = (
+                    "No investment relief is modelled. Do not use this tax basis for a commercial "
+                    "decision; check the applicable fiscal terms. The immediate-relief PV ceiling "
+                    "is a hypothetical upper bound for deductions of this CAPEX, not an NPV estimate."
+                )
+            tax_limits = "No inflation, depreciation, uplift, ring-fencing, financing, or working capital is modelled."
+        else:
+            tax_basis = (
+                f"Tax is a flat rate on positive operating profit after straight-line CAPEX "
+                f"deduction over {capex_depreciation_years} years starting the year after each spend."
+            )
+            tax_limits = (
+                "No inflation, uplift, loss carryforward or refunds, ring-fencing, financing, "
+                "or working capital is modelled; this is not a jurisdiction-specific fiscal regime."
+            )
+            if tax_rate_fraction > 0.0 and (
+                undepreciated > _ZERO_MUSD or unused_deduction > _ZERO_MUSD
+            ):
+                fiscal_warning = (
+                    "Some CAPEX deductions are outside the modelled horizon or unused against "
+                    "positive operating profit. No carryforward or refund is modelled."
+                )
 
         return AssetValueResult(
             years=years,
@@ -110,9 +169,9 @@ class AssetValueModel:
             assumptions=(
                 "Educational discounted-cash-flow (DCF) screening placeholder only.",
                 "Net cash flow = revenue - OPEX - tax - CAPEX, evaluated per year.",
-                "Tax is a flat rate applied only to positive operating profit (revenue - OPEX).",
+                tax_basis,
                 "Cash flows are discounted at year-end; year 1 is the first discounting period.",
-                "No inflation, depreciation, uplift, ring-fencing, financing, or working capital is modelled.",
+                tax_limits,
                 (
                     "IRR is the discount rate that zeroes NPV, searched from 0 % up to 500 % "
                     "and then from 0 % down to -90 %; see irr_warning."
@@ -125,6 +184,15 @@ class AssetValueModel:
             ),
             irr_warning=irr_warning,
             payback_note=payback_note,
+            capex_depreciation_years=capex_depreciation_years,
+            annual_depreciation_musd=tuple(round(v, 3) for v in depreciation),
+            annual_tax_musd=tuple(round(v, 3) for v in taxes),
+            undepreciated_capex_musd=round(undepreciated, 3),
+            unused_deduction_musd=round(unused_deduction, 3),
+            fiscal_warning=fiscal_warning,
+            immediate_relief_pv_ceiling_musd=(
+                None if immediate_ceiling is None else round(immediate_ceiling, 3)
+            ),
         )
 
     @staticmethod
