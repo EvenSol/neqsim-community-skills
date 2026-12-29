@@ -2,7 +2,10 @@
 
 Educational, dependency-free discounted-cash-flow screening: build a year-by-year
 net cash flow from revenue, OPEX, and a CAPEX schedule, then return NPV, IRR, and
-payback with a simple flat tax.
+payback with a simple flat tax. The default grants no investment relief and
+reports a separate fiscal warning when both tax and CAPEX are positive. An
+optional next-year straight-line deduction is a synthetic sensitivity only,
+not a jurisdiction-specific fiscal regime.
 
 This is a transparent placeholder only. For real asset economics use the
 validated NeqSim field-development DCF utilities and the NeqSim MCP

@@ -13,9 +13,12 @@ requires:
 
 # Asset Value (NPV) Screening
 
+Use this educational screening only with an explicit fiscal basis: the default
+flat tax grants no investment relief, and an optional straight-line deduction
+is a synthetic sensitivity, not a jurisdiction-specific fiscal regime.
 Use this skill for a quick, public discounted-cash-flow (DCF) screening of an
 asset. Given a year-by-year revenue series, an OPEX series (or a flat value), and
-a CAPEX schedule (or a single year-0 spend), it computes net cash flow, discounts
+a CAPEX schedule (or a single first-modelled-year spend), it computes net cash flow, discounts
 it to a net present value (NPV), and estimates IRR and payback. It is a
 transparent placeholder that should guide users toward the validated NeqSim
 field-development DCF utilities and the NeqSim MCP `runFieldEconomics` workflow.
@@ -30,9 +33,10 @@ field-development DCF utilities and the NeqSim MCP `runFieldEconomics` workflow.
 
 - `annual_revenue_musd`: sequence of annual revenues in million USD (one per year).
 - `annual_opex_musd`: a flat OPEX or a per-year sequence in million USD.
-- `capex_schedule_musd`: a single year-0 spend or a per-year sequence in million USD.
+- `capex_schedule_musd`: a single first-modelled-year spend or a per-year sequence in million USD.
 - `discount_rate_fraction`: annual discount rate (default 0.08).
-- `tax_rate_fraction`: flat tax on positive operating profit (default 0.0).
+- `tax_rate_fraction`: flat tax on positive taxable profit (default 0.0).
+- `capex_depreciation_years`: positive integer or null (default null, no investment relief). Each CAPEX vintage is deducted straight-line from the following year, over this many years.
 
 ## Outputs
 
@@ -46,22 +50,30 @@ field-development DCF utilities and the NeqSim MCP `runFieldEconomics` workflow.
 - `payback_note`: why there is no payback year.
 - `total_capex_musd` / `total_revenue_musd`: roll-up totals.
 - `value_warning`: `ok` (NPV>0), `watch` (NPV=0), or `high` (NPV<0).
+- `fiscal_warning`: missing investment relief or incomplete/unused deductions; separate from the NPV sign.
+- `annual_depreciation_musd` and `annual_tax_musd`: scheduled deduction and tax paid each year.
+- `undepreciated_capex_musd` / `unused_deduction_musd`: CAPEX not scheduled within the horizon and scheduled deduction unused against positive profit.
+- `immediate_relief_pv_ceiling_musd`: when tax and CAPEX are positive without a deduction schedule, the hypothetical immediate-deduction ceiling, tax rate times the present value of CAPEX. This is not actual relief or a corrected NPV.
 - `neqsim_available`: whether the optional NeqSim package is importable.
 - `assumptions`: public assumptions and required follow-up.
 
 ## Engineering Method
 
 For each year, operating profit is `revenue - OPEX`; tax is
-`tax_rate * max(0, operating profit)`; net cash flow is
-`operating profit - tax - CAPEX`. NPV discounts each net cash flow at year-end:
+`tax_rate * max(0, operating profit - scheduled depreciation)`; net cash flow is
+`operating profit - tax - CAPEX`. The deduction affects tax only, not the cash
+outlay. With the default null depreciation period the scheduled amount is zero.
+With a positive period, each year's CAPEX is divided evenly across the following
+years; the schedule is truncated at the stated cash-flow horizon. Unused deductions
+do not carry forward and no tax refund is modelled. NPV discounts each net cash flow at year-end:
 `NPV = sum(CF_t / (1 + r)^t)` for `t = 1..N`. IRR is the rate that zeroes NPV,
 searched from 0 % up to 500 % first and then from 0 % down to -90 %. A removal cost at
 the end gives a second solution far below zero, which is not reported when there is a
 solution above zero. Payback is the first year the cumulative cash flow is back at zero
 after it was negative; years without cash flow before the investment do not count.
 
-This skill models no inflation, depreciation, uplift, ring-fencing, financing,
-or working capital. It is a placeholder that must be replaced by validated NeqSim
+This skill models no inflation, uplift, loss carryforward, tax refunds,
+ring-fencing, financing, or working capital. It is a placeholder that must be replaced by validated NeqSim
 economics for any quantitative or commercial use.
 
 ## Python Usage Pattern
@@ -82,6 +94,7 @@ print(result.npv_musd)
 print(result.irr_fraction)
 print(result.payback_year)
 print(result.value_warning)
+print(result.fiscal_warning)
 ```
 
 ## Validated NeqSim Path
