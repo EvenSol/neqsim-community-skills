@@ -1,7 +1,6 @@
 """Reproduce the reported synthetic field and distinguish cash from tax basis."""
 
 import pytest
-
 from asset_value_npv_screening import AssetValueModel
 
 
