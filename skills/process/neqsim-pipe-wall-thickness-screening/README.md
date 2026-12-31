@@ -4,6 +4,10 @@ Educational process-pipe wall-thickness screening skill for public examples and 
 
 This skill provides a simple Python `PipeWallThicknessModel` with placeholder indicators for the ASME B31.3 pressure-design thickness, a required thickness with corrosion allowance, a margin ratio against a nominal wall, and an operating warning. It is intended for learning and workflow scaffolding only.
 
+At the default settings, `ok` starts at a nominal thickness ratio of `1 / 0.875` (about 1.1429).
+This screening buffer covers the illustrative 12.5% wall variation in the reported example.
+Use the product specification to verify the actual mill tolerance.
+
 ## Install
 
 ```bash

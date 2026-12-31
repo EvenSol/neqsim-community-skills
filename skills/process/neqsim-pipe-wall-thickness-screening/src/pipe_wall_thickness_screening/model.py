@@ -4,6 +4,9 @@ from dataclasses import dataclass
 from importlib.util import find_spec
 from math import isfinite
 
+# Screening example in EvenSol/NeqSim-Colab#1071: reserve 12.5% of nominal wall.
+_DEFAULT_WATCH_THRESHOLD = 1.0 / (1.0 - 0.125)
+
 
 @dataclass(frozen=True)
 class PipeWallThicknessResult:
@@ -21,7 +24,7 @@ class PipeWallThicknessModel:
 
     def __init__(
         self,
-        watch_threshold: float = 1.1,
+        watch_threshold: float = _DEFAULT_WATCH_THRESHOLD,
         inadequate_threshold: float = 1.0,
     ) -> None:
         self._require_positive("watch_threshold", watch_threshold)
@@ -75,7 +78,12 @@ class PipeWallThicknessModel:
                     "t = P D / (2 (S E W + P Y)) with W = 1.0."
                 ),
                 "Required thickness adds a configurable corrosion and mechanical allowance.",
-                "No mill tolerance, bend thinning, external pressure, or combined stresses are included.",
+                f"Nominal margin watch threshold: {self.watch_threshold:.6g}.",
+                (
+                    "The default threshold reserves margin for the 12.5% wall variation "
+                    "in the screening example. The reported ratio uses the nominal wall."
+                ),
+                "No product-specific mill tolerance, bend thinning, external pressure, or combined stresses are calculated.",
                 "Move to validated NeqSim mechanical design (PipelineMechanicalDesign) and qualified review.",
             ),
         )
