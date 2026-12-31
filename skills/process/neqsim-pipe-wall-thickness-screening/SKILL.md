@@ -47,9 +47,9 @@ The Python class `PipeWallThicknessModel` uses the open ASME B31.3 internal-pres
 - the pressure-design thickness uses `t = P D / (2 (S E W + P Y))`, where `W` is taken as 1.0 in this screening form.
 - the required thickness adds a configurable corrosion and mechanical allowance.
 - the margin ratio compares the supplied nominal wall to the required thickness.
-- the warning is a simple rule-based label aligned with ASME B31.3 and ISO 13703 pressure-design intent.
+- the default warning is `inadequate` below a nominal ratio of 1, `watch` below `1 / 0.875` (about 1.1429), and `ok` at or above that threshold. The default reserves margin for the 12.5% nominal-wall variation in the [screening example](https://github.com/EvenSol/NeqSim-Colab/issues/1071). The result reports the effective threshold, including any explicit `watch_threshold` supplied by the caller.
 
-This is educational and screening-only logic. It does not include mill tolerance, bend thinning, external pressure or collapse, longitudinal or combined stresses, supports, or fatigue. It is not a piping code calculation, a vendor method, or a replacement for validated mechanical design and a qualified piping engineering review.
+This is educational and screening-only logic. Verify the actual mill tolerance from the applicable product specification. The reported ratio is based on nominal wall. The model excludes bend thinning, external pressure or collapse, longitudinal or combined stresses, supports, and fatigue. It is not a piping code calculation, a vendor method, or a replacement for validated mechanical design and a qualified piping engineering review.
 
 ## Python Usage Pattern
 

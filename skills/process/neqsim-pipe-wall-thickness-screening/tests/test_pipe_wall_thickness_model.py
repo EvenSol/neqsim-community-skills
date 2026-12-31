@@ -1,4 +1,5 @@
 import pytest
+
 from pipe_wall_thickness_screening import PipeWallThicknessModel
 
 
@@ -52,3 +53,38 @@ def test_wall_thickness_model_rejects_negative_pressure() -> None:
             allowable_stress=138.0,
             nominal_thickness=12.7,
         )
+
+
+@pytest.mark.parametrize(
+    ("nominal_thickness", "warning"),
+    [(9.75, "inadequate"), (10.97, "watch"), (11.18, "watch"), (11.20, "ok")],
+)
+def test_default_warning_reserves_nominal_margin_for_wall_variation(
+    nominal_thickness: float, warning: str
+) -> None:
+    result = PipeWallThicknessModel().evaluate(
+        design_pressure=115.0,
+        outer_diameter=168.3,
+        allowable_stress=137.9,
+        nominal_thickness=nominal_thickness,
+    )
+
+    assert result.required_thickness_mm == pytest.approx(9.7911)
+    assert result.thickness_margin_ratio == pytest.approx(
+        nominal_thickness / result.required_thickness_mm, abs=0.00006
+    )
+    assert result.wall_thickness_warning == warning
+    if warning == "ok":
+        assert nominal_thickness * 0.875 >= result.required_thickness_mm
+
+
+def test_explicit_watch_threshold_preserves_project_override() -> None:
+    result = PipeWallThicknessModel(watch_threshold=1.20).evaluate(
+        design_pressure=115.0,
+        outer_diameter=168.3,
+        allowable_stress=137.9,
+        nominal_thickness=11.20,
+    )
+
+    assert result.wall_thickness_warning == "watch"
+    assert any("1.2" in assumption for assumption in result.assumptions)
