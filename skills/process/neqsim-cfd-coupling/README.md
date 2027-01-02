@@ -25,6 +25,16 @@ OpenFOAM dictionaries can be loaded. Generated dictionaries include
 `FoamFile.version 2.0` for readers that require it. Solver and function-object
 compatibility still depends on the OpenFOAM distribution and version.
 
+For transient VOF closure studies, call `assess_quality` with `vof=True`,
+`steady_state=False`, and the relative axial and temporal ranges of averaged
+liquid holdup in percent. The default development limits are 5% axial and 2%
+temporal. Missing evidence or a range above either limit returns `not_usable`.
+VOF RANS with absent or unverified interface turbulence damping receives a
+standing finding and at best `usable_with_caution`. See [the quality gate
+method](SKILL.md#engineering-method) for the definition of the statistics and
+project limit overrides. These checks do not generate damping or demonstrate
+mesh convergence.
+
 Tonal-noise requests first use `assess_aeroacoustic_readiness`. It rejects a
 diagnostic run when source topology, actual internal geometry, synchronized
 narrow-band spectra, event conditions, acoustic terminations, or required
