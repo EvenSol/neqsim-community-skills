@@ -65,6 +65,7 @@ def test_quality_gate_passes_a_well_posed_study() -> None:
     assert gate.wall_treatment_ok
     assert gate.mesh_independence_ok
     assert gate.turbulence_model_class == "rans"
+    assert gate.vof_development_ok is None
 
 
 def test_single_mesh_cannot_demonstrate_independence() -> None:
@@ -145,6 +146,115 @@ def test_missing_y_plus_and_single_mesh_is_not_usable() -> None:
     )
 
     assert gate.verdict == "not_usable"
+
+
+def _vof_quality(**overrides):
+    inputs = {
+        "turbulence_model": "kOmegaSST",
+        "wall_treatment": "wall_function",
+        "y_plus": 50.0,
+        "mesh_levels": 3,
+        "gci_percent": 3.0,
+        "steady_state": False,
+        "vof": True,
+        "holdup_axial_change_percent": 5.0,
+        "holdup_temporal_change_percent": 2.0,
+        "interface_damping_applied": True,
+    }
+    inputs.update(overrides)
+    return CfdCouplingModel().assess_quality(**inputs)
+
+
+def test_vof_development_limits_are_inclusive() -> None:
+    gate = _vof_quality()
+    assert gate.verdict == "usable"
+    assert gate.vof_development_ok is True
+
+
+@pytest.mark.parametrize(
+    "field, value, description",
+    [
+        ("holdup_axial_change_percent", 5.1, "axial"),
+        ("holdup_temporal_change_percent", 2.1, "temporal"),
+        ("holdup_axial_change_percent", None, "axial"),
+        ("holdup_temporal_change_percent", None, "temporal"),
+        ("steady_state", True, "transient"),
+    ],
+)
+def test_vof_development_failure_blocks_closure_factors(
+    field, value, description
+) -> None:
+    gate = _vof_quality(**{field: value})
+    assert gate.verdict == "not_usable"
+    assert gate.vof_development_ok is False
+    assert any(description in finding.lower() for finding in gate.findings)
+
+
+def test_project_vof_limits_can_be_tightened() -> None:
+    gate = _vof_quality(max_holdup_axial_change_percent=1.0)
+    assert gate.verdict == "not_usable"
+    assert any("1 %" in finding for finding in gate.findings)
+
+
+def test_unobserved_development_on_one_mesh_is_not_usable() -> None:
+    gate = _vof_quality(
+        mesh_levels=1,
+        holdup_axial_change_percent=None,
+        holdup_temporal_change_percent=None,
+        interface_damping_applied=None,
+    )
+    assert gate.verdict == "not_usable"
+    assert gate.vof_development_ok is False
+    assert not gate.mesh_independence_ok
+
+
+def test_developed_vof_does_not_override_wall_and_mesh_failures() -> None:
+    gate = _vof_quality(y_plus=None, mesh_levels=1)
+    assert gate.verdict == "not_usable"
+    assert gate.vof_development_ok is True
+
+
+@pytest.mark.parametrize("damping", [False, None])
+def test_vof_rans_with_unverified_damping_is_caveated(damping) -> None:
+    gate = _vof_quality(interface_damping_applied=damping)
+    assert gate.vof_development_ok is True
+    assert gate.verdict == "usable_with_caution"
+    assert any("interface turbulence damping" in finding for finding in gate.findings)
+
+
+def test_vof_scale_resolving_case_not_subject_to_rans_damping_finding() -> None:
+    gate = _vof_quality(turbulence_model="LES", interface_damping_applied=None)
+    assert gate.verdict == "usable"
+    assert not any(
+        "interface turbulence damping" in finding for finding in gate.findings
+    )
+
+
+@pytest.mark.parametrize("value", [-1.0, float("nan"), float("inf")])
+@pytest.mark.parametrize(
+    "field",
+    [
+        "holdup_axial_change_percent",
+        "holdup_temporal_change_percent",
+        "max_holdup_axial_change_percent",
+        "max_holdup_temporal_change_percent",
+    ],
+)
+def test_vof_invalid_percentages_are_rejected(field, value) -> None:
+    with pytest.raises(ValueError, match=field):
+        _vof_quality(**{field: value})
+
+
+def test_vof_inputs_cannot_be_silently_ignored() -> None:
+    with pytest.raises(ValueError, match="vof"):
+        _vof_quality(vof=False)
+
+    with pytest.raises(ValueError, match="vof"):
+        CfdCouplingModel().assess_quality(
+            turbulence_model="sst",
+            wall_treatment="wall_function",
+            max_holdup_temporal_change_percent=0.5,
+        )
 
 
 def test_tonal_noise_case_fails_closed_without_source_evidence() -> None:

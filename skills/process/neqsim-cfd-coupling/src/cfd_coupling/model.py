@@ -16,6 +16,10 @@ _WALL_FUNCTION_MAX_YPLUS = 300.0
 _RESOLVED_GOOD_YPLUS = 1.0
 _RESOLVED_CAUTION_YPLUS = 5.0
 
+# Screening limits proposed in EvenSol/NeqSim-Colab#1157 (relative percent).
+_VOF_MAX_AXIAL_CHANGE_PERCENT = 5.0
+_VOF_MAX_TEMPORAL_CHANGE_PERCENT = 2.0
+
 # Models are classified by the tokens their names contain, with case and
 # separators stripped, because the same family is written kOmegaSST,
 # k-omega-sst and "k omega SST" by different codes and has many derivatives.
@@ -72,6 +76,7 @@ class CfdQualityResult:
     mesh_independence_ok: bool
     turbulence_model_class: str
     assumptions: tuple[str, ...]
+    vof_development_ok: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -191,13 +196,41 @@ class CfdCouplingModel:
         mesh_levels: int = 1,
         gci_percent: float | None = None,
         steady_state: bool = True,
+        vof: bool = False,
+        holdup_axial_change_percent: float | None = None,
+        holdup_temporal_change_percent: float | None = None,
+        max_holdup_axial_change_percent: float = _VOF_MAX_AXIAL_CHANGE_PERCENT,
+        max_holdup_temporal_change_percent: float = _VOF_MAX_TEMPORAL_CHANGE_PERCENT,
+        interface_damping_applied: bool | None = None,
     ) -> CfdQualityResult:
-        """Decide whether a CFD study is fit to feed an engineering model."""
+        """Decide whether a CFD study is fit to feed an engineering model.
+
+        For transient VOF, set ``vof=True`` and ``steady_state=False``. Supply
+        the nonnegative relative ranges (in percent) of mean liquid holdup
+        across the evaluated axial section and across the averaging window.
+        Use comparable sub-section and time-window averages, normalized by
+        their respective mean holdup. If that mean is zero or the statistics
+        are unavailable, omit the metric so development cannot pass.
+
+        The inclusive 5% axial and 2% temporal defaults are the screening
+        choices proposed in EvenSol/NeqSim-Colab#1157, not universal CFD
+        acceptance limits. A project may set different limits explicitly.
+        Supply ``interface_damping_applied=True`` only with evidence from the
+        actual solver configuration. The gate cannot establish solver validity.
+        """
         treatment_key = (wall_treatment or "").strip().lower()
         if treatment_key not in {"wall_function", "resolved"}:
             raise ValueError("wall_treatment must be 'wall_function' or 'resolved'")
 
         findings: list[str] = []
+        if not vof and (
+            holdup_axial_change_percent is not None
+            or holdup_temporal_change_percent is not None
+            or interface_damping_applied is not None
+            or max_holdup_axial_change_percent != _VOF_MAX_AXIAL_CHANGE_PERCENT
+            or max_holdup_temporal_change_percent != _VOF_MAX_TEMPORAL_CHANGE_PERCENT
+        ):
+            raise ValueError("VOF development and damping inputs require vof=True")
 
         model_class = _classify_model(turbulence_model)
         if model_class == "rans":
@@ -271,9 +304,61 @@ class CfdCouplingModel:
                 "whether the quoted results are time-averaged."
             )
 
-        if not wall_ok and not mesh_ok:
+        vof_development_ok = None
+        unverified_interface_damping = False
+        if vof:
+            vof_development_ok = not steady_state
+            if steady_state:
+                findings.append(
+                    "A VOF closure study requires transient development evidence."
+                )
+            for direction, change, limit in (
+                ("axial", holdup_axial_change_percent, max_holdup_axial_change_percent),
+                (
+                    "temporal",
+                    holdup_temporal_change_percent,
+                    max_holdup_temporal_change_percent,
+                ),
+            ):
+                self._require_finite(f"max_holdup_{direction}_change_percent", limit)
+                if limit < 0.0:
+                    raise ValueError(
+                        f"max_holdup_{direction}_change_percent must be nonnegative"
+                    )
+                if change is None:
+                    findings.append(
+                        f"The {direction} holdup change is not reported; development is unverified."
+                    )
+                    vof_development_ok = False
+                    continue
+                self._require_finite(f"holdup_{direction}_change_percent", change)
+                if change < 0.0:
+                    raise ValueError(
+                        f"holdup_{direction}_change_percent must be nonnegative"
+                    )
+                if change > limit:
+                    findings.append(
+                        f"The {direction} holdup change {change:g} % exceeds the {limit:g} % "
+                        "development limit; do not use the result for closure factors."
+                    )
+                    vof_development_ok = False
+
+            if model_class == "rans" and interface_damping_applied is not True:
+                findings.append(
+                    "VOF RANS interface turbulence damping is absent or unverified; "
+                    "interfacial shear may be over-predicted. Carry this model uncertainty "
+                    "and do not use the result to calibrate a closure without qualification."
+                )
+                unverified_interface_damping = True
+
+        if vof_development_ok is False or (not wall_ok and not mesh_ok):
             verdict = "not_usable"
-        elif wall_ok and mesh_ok and model_class != "unknown":
+        elif (
+            wall_ok
+            and mesh_ok
+            and model_class != "unknown"
+            and not unverified_interface_damping
+        ):
             verdict = "usable"
         else:
             verdict = "usable_with_caution"
@@ -284,6 +369,7 @@ class CfdCouplingModel:
             wall_treatment_ok=wall_ok,
             mesh_independence_ok=mesh_ok,
             turbulence_model_class=model_class,
+            vof_development_ok=vof_development_ok,
             assumptions=(
                 (
                     "Screening quality gate for reusing a CFD study, not a CFD verification "

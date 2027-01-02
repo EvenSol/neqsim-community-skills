@@ -138,7 +138,7 @@ advanced coupling under [#6884](https://github.com/equinor/neqsim/issues/6884).
 | `derive_multiphase_conditions` | `MultiphaseState`, `hydraulic_diameter_m`, optional `flow_regime` | Superficial and mixture quantities, and the multiphase model screening |
 | `MeshSpec` | `kind` (`pipe`, `channel`, `external`), dimensions, cell counts | Optional `first_cell_height_m` to drive near-wall grading from a y+ target |
 | `OpenFoamCase` | boundary conditions, mesh, `flavour`, `wall_treatment` | `flavour` is `org` (OpenFOAM v11+, `foamRun`) or `legacy` (`simpleFoam`) |
-| `assess_quality` | `turbulence_model`, `wall_treatment`, `y_plus`, `mesh_levels`, `gci_percent` | Applies to a generated case or an existing report |
+| `assess_quality` | `turbulence_model`, `wall_treatment`, `y_plus`, `mesh_levels`, `gci_percent`, `vof`, `steady_state`, `holdup_axial_change_percent`, `holdup_temporal_change_percent`, `interface_damping_applied` | Applies to a generated case or an existing report. For VOF, report transient development and the actual damping configuration |
 | `assess_aeroacoustic_readiness` | Verified topology, internal geometry, synchronized spectra, event operating state, acoustic boundaries, and optional structural/moving-part data | Fails closed before tonal-source CFD or FSI is attempted |
 | `evaluate_local_enhancement` | bulk and local peak velocity, and wall shear when available | Bulk values come from the one-dimensional model |
 
@@ -154,7 +154,7 @@ advanced coupling under [#6884](https://github.com/equinor/neqsim/issues/6884).
 | `OpenFoamCase.mesh_warnings` | Near-wall grading that would over-stretch the mesh, with the cell count needed to avoid it |
 | `RunOutcome` | `completed`, `failed` or `not_executed`, per-command output, and the commands needed to run the case elsewhere |
 | `OpenFoamResults` | Continuity error, pressure drop, peak and mean wall shear, y+ min/mean/max, outlet dispersed fraction, peak-to-mean shear enhancement |
-| `CfdQualityResult` | `usable`, `usable_with_caution` or `not_usable` with explicit findings |
+| `CfdQualityResult` | `usable`, `usable_with_caution` or `not_usable` with explicit findings and `vof_development_ok` (`None` for other cases) |
 | `AeroacousticReadinessResult` | `not_ready`, `ready_for_transient_cfd`, or `ready_for_coupled_study`, with missing inputs and the required solver sequence |
 | `CfdEnhancementResult` | Velocity, shear and mass-transfer enhancement factors with their source |
 
@@ -204,13 +204,34 @@ $u^{*} = \sqrt{\tau/\rho}$:
 
 $$\text{mass transfer enhancement} = \sqrt{\text{shear enhancement}}$$
 
-**Quality gate.** Three things decide whether a local CFD value means anything.
+**Quality gate.** Check the wall treatment, mesh, turbulence model and (for VOF) development before reusing a CFD value.
 
 | Check | Requirement |
 |---|---|
 | Wall treatment | Wall functions need 30 ≤ y⁺ ≤ 300; a resolved low-Reynolds treatment needs y⁺ of order 1 |
 | Mesh independence | At least three mesh levels, or a grid-convergence index below about 5 % |
 | Turbulence model | RANS under-predicts local peaks in separated or unsteady flow; scale-resolving models (LES, DES, SAS) capture them |
+| VOF development | Report relative axial and temporal holdup ranges using comparable averaged samples. Missing or excessive variation blocks closure-factor reuse |
+
+For a transient VOF closure study, set `vof=True` and `steady_state=False`.
+Calculate the relative range as 100 times (maximum minus minimum) divided by
+the mean of comparable liquid-holdup averages. For axial variation, use
+sub-section averages across the evaluated pipe section. For temporal variation,
+use averages over comparable parts of the reported averaging window. Use
+volume weighting for holdup and a window representative of the flow regime
+(including multiple slug cycles for slug flow). State the section, averaging
+window, weighting and sample counts. If a mean is zero or development evidence
+is absent, leave the corresponding input unset. The default acceptance limits
+are 5% axial and 2% temporal, inclusive, as proposed in
+[Colab #1157](https://github.com/EvenSol/NeqSim-Colab/issues/1157). They are
+screening limits and can be changed with `max_holdup_axial_change_percent` and
+`max_holdup_temporal_change_percent` according to the project specification.
+The gate returns `not_usable` when either metric is missing or above its limit.
+For VOF RANS, `interface_damping_applied=True` requires evidence of the actual
+solver configuration. If damping is absent or unverified, the gate reports a
+standing finding and caps the verdict at `usable_with_caution` even when the
+development checks pass. This does not implement interface damping or qualify a
+closure against experimental data. See [Colab #1159](https://github.com/EvenSol/NeqSim-Colab/issues/1159).
 
 **Tonal aeroacoustic readiness.** Overall dBA and a steady mean-flow field do not
 identify a tonal source. Before meshing a diagnostic case, call
